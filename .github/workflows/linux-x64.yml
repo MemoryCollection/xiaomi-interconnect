@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: '安装包版本号（需高于已装版本，如 0.1.1）'
+        description: '安装包版本号（需高于已装版本，如 0.1.2）'
         required: true
-        default: '0.1.1'
+        default: '0.1.2'
         type: string
 
 permissions:
@@ -52,6 +52,9 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
+
+      - name: Run unit tests
+        run: cargo test --lib clipboard_exclude_keywords
 
       - name: Build packages (tar.gz, DEB, AppImage)
         run: |

@@ -144,6 +144,8 @@ states! {
         cross_device_flow_enabled: bool, notification_relay_enabled: bool, mirror_relay_enabled: bool,
         spoof_as_pad: bool, history_persistence_enabled: bool, history_ttl_seconds: i32,
         autostart_enabled: bool, clipboard_sync_enabled: bool, mishare_save_dir: String,
+        #[serde(default)]
+        clipboard_exclude_keywords: Vec<String>,
         language: crate::i18n::LanguagePreference,
     }
     Ring(RingState) {
@@ -202,6 +204,7 @@ impl Default for AppSnapshot {
             autostart_enabled: false,
             clipboard_sync_enabled: true,
             mishare_save_dir: String::new(),
+            clipboard_exclude_keywords: Vec::new(),
             language: crate::i18n::LanguagePreference::default(),
             account_user_id: String::new(),
             account_nickname: String::new(),

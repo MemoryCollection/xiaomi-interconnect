@@ -1,20 +1,32 @@
 //! `通用`分页：开机自启动、外观主题、桌面提醒与剪贴板历史保留策略。
 
-use crate::gpui_app::components::tokens::{FONT_BODY_LG, FONT_BODY_SM, RADIUS_CARD_SM};
-use gpui::{
-    deferred, div, prelude::*, px, svg, Context, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, StatefulInteractiveElement, Styled,
-};
-
-use super::{layout::card, ControlCenterModal};
+use crate::application_api::events::Domain;
 use crate::application_api::{
     retention_label, LanguagePreference, NotificationCategory, RETENTION_SECONDS,
 };
+use crate::gpui_app::components::tokens::{FONT_BODY_LG, FONT_BODY_SM, RADIUS_CARD_SM};
 use crate::gpui_app::components::{
-    render_compact_popover_menu_row, ui_popover_surface, ui_section_label, ui_segmented_control,
-    ui_switch_control_row, ui_switch_row, SegmentedOption, SegmentedSize,
+    render_compact_popover_menu_row, ui_button, ui_input_frame, ui_popover_surface,
+    ui_section_label, ui_segmented_control, ui_switch_control_row, ui_switch_row, ButtonSize,
+    ButtonVariant, InputFrameStyle, SegmentedOption, SegmentedSize, RADIUS_MD,
 };
+use crate::gpui_app::text_input::Submit;
 use crate::gpui_app::theme::{self, ThemeMode, ThemePalette};
+use gpui::{
+    deferred, div, prelude::*, px, svg, Context, Focusable, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, StatefulInteractiveElement, Styled, Window,
+};
+
+use super::{layout::card, ControlCenterModal};
+
+/// 将逗号/中文逗号/换行/分号分隔的输入解析为规范化关键词列表。
+pub(super) fn parse_clipboard_keywords_input(raw: &str) -> Vec<String> {
+    let items: Vec<String> = raw
+        .split(|c: char| matches!(c, ',' | '，' | '、' | ';' | '；' | '\n'))
+        .map(|part| part.trim().to_owned())
+        .collect();
+    crate::host::config::normalize_clipboard_exclude_keywords(&items)
+}
 
 impl ControlCenterModal {
     pub(super) fn render_control_tab_general(
@@ -174,9 +186,166 @@ impl ControlCenterModal {
                                 )
                                 .debug_selector(|| "ctrl-persist-row".into()),
                             )
-                            .child(self.render_ttl_dropdown_row(palette, cx)),
+                            .child(self.render_ttl_dropdown_row(palette, cx))
+                            .child(self.render_clipboard_keywords_row(palette, cx)),
                     ),
             )
+    }
+
+    fn render_clipboard_keywords_row(
+        &self,
+        palette: ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let snapshot_keywords = self.snapshot(cx).clipboard_exclude_keywords.clone();
+        let draft = self.clipboard_keywords_input.read(cx).text();
+        let changed = parse_clipboard_keywords_input(&draft) != snapshot_keywords;
+        let saving = self.clipboard_keywords_saving;
+
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .border_t_1()
+            .border_color(palette.surface_hover)
+            .pt_3()
+            .child(
+                div()
+                    .text_size(px(FONT_BODY_LG))
+                    .text_color(palette.text_primary)
+                    .child(crate::i18n::tr(
+                        "关键词不同步",
+                        "Skip Sync Keywords",
+                    )),
+            )
+            .child(
+                div()
+                    .text_size(px(FONT_BODY_SM))
+                    .text_color(palette.text_secondary)
+                    .child(crate::i18n::tr(
+                        "包含任一关键词的剪贴板内容将不同步到其它设备，多个关键词用逗号分隔",
+                        "Clipboard content containing any keyword will not sync to other devices; separate keywords with commas",
+                    )),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        ui_input_frame(InputFrameStyle::Standard, palette)
+                            .debug_selector(|| "settings-clipboard-keywords".into())
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(36.))
+                            .px_3()
+                            .rounded(px(RADIUS_MD))
+                            .bg(palette.subtle_btn_bg)
+                            .border_1()
+                            .border_color(palette.border)
+                            .cursor(gpui::CursorStyle::IBeam)
+                            .capture_action(cx.listener(|this, _: &Submit, window, cx| {
+                                cx.stop_propagation();
+                                this.save_clipboard_keywords(window, cx);
+                            }))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, window, cx| {
+                                    window.focus(
+                                        &this.clipboard_keywords_input.read(cx).focus_handle(cx),
+                                        cx,
+                                    );
+                                    cx.notify();
+                                }),
+                            )
+                            .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.notify()))
+                            .child(self.clipboard_keywords_input.clone()),
+                    )
+                    .child(
+                        ui_button(
+                            "ctrl-clipboard-keywords-save-btn",
+                            if saving {
+                                crate::i18n::tr("保存中", "Saving")
+                            } else {
+                                crate::i18n::tr("保存", "Save")
+                            },
+                            ButtonVariant::Ghost,
+                            ButtonSize::Sm,
+                            palette,
+                        )
+                        .debug_selector(|| "settings-clipboard-keywords-save".into())
+                        .when(changed && !saving, |button| {
+                            button
+                                .text_color(palette.text_primary)
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.save_clipboard_keywords(window, cx);
+                                }))
+                        })
+                        .when(!changed || saving, |button| {
+                            button.cursor_default().opacity(0.5)
+                        }),
+                    ),
+            )
+    }
+
+    fn save_clipboard_keywords(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.clipboard_keywords_saving {
+            return;
+        }
+        let keywords = parse_clipboard_keywords_input(&self.clipboard_keywords_input.read(cx).text());
+        if keywords == self.snapshot(cx).clipboard_exclude_keywords {
+            cx.notify();
+            return;
+        }
+        window.focus(&self.focus_handle, cx);
+        self.clipboard_keywords_saving = true;
+        cx.notify();
+        let client = self.client.clone();
+        let command = self.begin_snapshot_command(Domain::Settings, cx);
+        cx.spawn(async move |this, cx| {
+            let result = client
+                .settings()
+                .set_clipboard_exclude_keywords(keywords.clone())
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.clipboard_keywords_saving = false;
+                match result {
+                    Ok(()) => {
+                        this.last_synced_clipboard_keywords = keywords.clone();
+                        this.update_snapshot(Domain::Settings, cx, |snapshot| {
+                            snapshot.clipboard_exclude_keywords = keywords.clone();
+                        });
+                        if parse_clipboard_keywords_input(
+                            &this.clipboard_keywords_input.read(cx).text(),
+                        ) == keywords
+                        {
+                            this.clipboard_keywords_input.update(cx, |input, cx| {
+                                input.set_text_silent(keywords.join("，"), cx)
+                            });
+                        }
+                        this.show_toast(
+                            crate::i18n::tr("关键词过滤已保存", "Keyword filter saved"),
+                            cx,
+                        );
+                    }
+                    Err(error) => {
+                        let msg = match crate::i18n::current_locale() {
+                            crate::i18n::Locale::ZhCn => format!("保存关键词过滤失败：{error}"),
+                            crate::i18n::Locale::EnUs => {
+                                format!("Failed to save keyword filter: {error}")
+                            }
+                        };
+                        this.show_toast(msg, cx);
+                    }
+                }
+                cx.notify();
+            });
+            drop(command);
+        })
+        .detach();
     }
 
     fn notification_category_switch(
@@ -455,5 +624,19 @@ impl ControlCenterModal {
                         )
                     }),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_clipboard_keywords_input;
+
+    #[test]
+    fn clipboard_exclude_keywords_input_splits_multiple_separators_and_normalizes() {
+        assert_eq!(
+            parse_clipboard_keywords_input("密码，token、验证码;  PRIVATE；\n密码"),
+            vec!["密码", "token", "验证码", "PRIVATE"]
+        );
+        assert!(parse_clipboard_keywords_input("   ").is_empty());
     }
 }

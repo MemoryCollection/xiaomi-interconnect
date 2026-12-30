@@ -35,6 +35,9 @@ pub struct AppConfig {
     /// 跨端剪贴板同步开关（收口至单一 `AppConfig` 持久化）。
     #[serde(default = "default_clipboard_sync_enabled")]
     pub clipboard_sync_enabled: bool,
+    /// 剪贴板关键词过滤：命中任一关键词的文本/文件名不同步（出站不发、入站不写）。
+    #[serde(default)]
+    pub clipboard_exclude_keywords: Vec<String>,
     /// 小米互传自定义接收目录（`None` 时按系统下载目录解析）。
     #[serde(default)]
     pub mishare_save_dir: Option<String>,
@@ -94,6 +97,39 @@ fn default_mirror_relay_enabled() -> bool {
 
 fn default_clipboard_sync_enabled() -> bool {
     true
+}
+
+/// 规范化关键词列表：去空白、去重、忽略空项并限制数量与长度。
+pub(crate) fn normalize_clipboard_exclude_keywords(keywords: &[String]) -> Vec<String> {
+    const MAX_KEYWORDS: usize = 64;
+    const MAX_KEYWORD_LEN: usize = 128;
+    let mut result = Vec::new();
+    for raw in keywords {
+        let keyword = raw.trim();
+        if keyword.is_empty() || keyword.len() > MAX_KEYWORD_LEN || keyword.chars().any(char::is_control) {
+            continue;
+        }
+        if !result.iter().any(|existing: &String| existing.eq_ignore_ascii_case(keyword)) {
+            result.push(keyword.to_owned());
+            if result.len() == MAX_KEYWORDS {
+                break;
+            }
+        }
+    }
+    result
+}
+
+/// 判断剪贴板内容是否命中排除关键词（大小写不敏感子串匹配）。
+/// 关键词为空或内容为空时返回 `false`。
+pub(crate) fn clipboard_hits_exclude_keywords(keywords: &[String], content: &str) -> bool {
+    if content.is_empty() || keywords.is_empty() {
+        return false;
+    }
+    let lower = content.to_lowercase();
+    keywords.iter().any(|keyword| {
+        let keyword = keyword.trim();
+        !keyword.is_empty() && lower.contains(&keyword.to_lowercase())
+    })
 }
 
 fn default_auto_check_updates() -> bool {
@@ -204,6 +240,7 @@ impl AppConfig {
             device_mode: DeviceMode::default(),
             network_direct: NetworkDirectSettings::default(),
             clipboard_sync_enabled,
+            clipboard_exclude_keywords: Vec::new(),
             mishare_save_dir,
             update_channel: None,
             auto_check_updates: true,
@@ -701,6 +738,44 @@ mod tests {
         assert!(!data_dir.join("clipboard_sync_enabled.txt").exists());
         assert!(!data_dir.join("mishare_save_dir.txt").exists());
         std::fs::remove_dir_all(data_dir).unwrap();
+    }
+
+    #[test]
+    fn clipboard_exclude_keywords_normalize_and_match() {
+        use super::{clipboard_hits_exclude_keywords, normalize_clipboard_exclude_keywords};
+
+        let keywords = normalize_clipboard_exclude_keywords(&[
+            " 密码 ".into(),
+            "".into(),
+            "TOKEN".into(),
+            "token".into(),
+            "密码".into(),
+            "a\nb".into(),
+        ]);
+        assert_eq!(keywords, vec!["密码", "TOKEN"]);
+
+        assert!(clipboard_hits_exclude_keywords(&keywords, "我的密码是 123"));
+        assert!(clipboard_hits_exclude_keywords(&keywords, "api_token=abc"));
+        assert!(clipboard_hits_exclude_keywords(&keywords, "TOKEN"));
+        assert!(!clipboard_hits_exclude_keywords(&keywords, "普通剪贴板内容"));
+        assert!(!clipboard_hits_exclude_keywords(&keywords, ""));
+        assert!(!clipboard_hits_exclude_keywords(&[], "密码"));
+    }
+
+    #[test]
+    fn clipboard_exclude_keywords_default_empty_and_roundtrips() {
+        let dir = std::env::temp_dir().join(format!(
+            "xiaomi-interconnect-kw-config-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut config = AppConfig::load_or_default(dir.clone());
+        assert!(config.clipboard_exclude_keywords.is_empty());
+        config.clipboard_exclude_keywords = vec!["密码".into(), "token".into()];
+        config.save().unwrap();
+        let reloaded = AppConfig::load_readonly(&dir);
+        assert_eq!(reloaded.clipboard_exclude_keywords, vec!["密码", "token"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

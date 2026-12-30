@@ -126,6 +126,21 @@ impl Runtime {
                 self.discard_pending_clipboard_file(&event);
                 return Ok(false);
             }
+            let excluded = {
+                let keywords = self.clipboard_exclude_keywords();
+                match event.kind.as_str() {
+                    "text" => crate::host::config::clipboard_hits_exclude_keywords(&keywords, &event.text),
+                    "file" | "file_start" => {
+                        crate::host::config::clipboard_hits_exclude_keywords(&keywords, &event.file_name)
+                    }
+                    _ => false,
+                }
+            };
+            if excluded {
+                tracing::debug!("剪贴板内容命中排除关键词，跳过入站同步");
+                self.discard_pending_clipboard_file(&event);
+                return Ok(false);
+            }
             self.deliver_xiaomi_clipboard_event(stop, event);
             Ok(true)
         });

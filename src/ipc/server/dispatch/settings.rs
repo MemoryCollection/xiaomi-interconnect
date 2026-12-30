@@ -100,5 +100,9 @@ pub(super) async fn handle(client: AppClient, req: SettingsRpc) -> AppResult<Rpc
             client.settings().set_language(language).await?;
             Ok(RpcResponse::Unit)
         }
+        SettingsRpc::SetClipboardExcludeKeywords { keywords } => {
+            client.settings().set_clipboard_exclude_keywords(keywords).await?;
+            Ok(RpcResponse::Unit)
+        }
     }
 }

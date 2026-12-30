@@ -55,6 +55,7 @@ impl SettingsApi<'_> {
                     history_ttl_seconds: ipc.history_ttl_seconds(),
                     autostart_enabled: false,
                     clipboard_sync_enabled: true,
+                    clipboard_exclude_keywords: Vec::new(),
                     mishare_save_dir: ipc.mishare_save_dir().to_string_lossy().into_owned(),
                     language: ipc.language(),
                 });
@@ -81,6 +82,7 @@ impl SettingsApi<'_> {
             history_ttl_seconds: rt.get_history_ttl_seconds(),
             autostart_enabled: crate::host::autostart::is_enabled().unwrap_or(false),
             clipboard_sync_enabled: rt.clipboard_sync_enabled(),
+            clipboard_exclude_keywords: rt.clipboard_exclude_keywords(),
             mishare_save_dir: rt.mishare_save_dir().unwrap_or_else(|| {
                 rt.file_transfer
                     .download_dir()
@@ -307,5 +309,19 @@ impl SettingsApi<'_> {
             return ipc.call_async(settings_rpc::SetLanguage { language }).await;
         }
         self.0.run(move |rt| Ok(rt.set_language(language)?)).await
+    }
+
+    pub(crate) async fn set_clipboard_exclude_keywords(
+        &self,
+        keywords: Vec<String>,
+    ) -> AppResult<()> {
+        if let Some(ipc) = self.0.ipc_client() {
+            return ipc
+                .call_async(settings_rpc::SetClipboardExcludeKeywords { keywords })
+                .await;
+        }
+        self.0
+            .run(move |rt| Ok(rt.set_clipboard_exclude_keywords(keywords)?))
+            .await
     }
 }

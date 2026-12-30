@@ -915,6 +915,11 @@ define_domain_rpc! {
         } [Operation::Settings, CommandName::SettingsSetLanguage] => () {
             RpcResponse::Unit => ()
         },
+        SetClipboardExcludeKeywords {
+            keywords: Vec<String>,
+        } [Operation::Settings, CommandName::SettingsSetClipboardExcludeKeywords] => () {
+            RpcResponse::Unit => ()
+        },
     }
 }
 

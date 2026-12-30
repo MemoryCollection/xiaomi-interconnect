@@ -35,6 +35,13 @@ impl Runtime {
         {
             return Ok(());
         }
+        if crate::host::config::clipboard_hits_exclude_keywords(
+            &self.clipboard_exclude_keywords(),
+            text,
+        ) {
+            tracing::debug!("剪贴板文本命中排除关键词，跳过出站同步");
+            return Ok(());
+        }
         if text.is_empty() {
             self.set_last_error("Cannot send an empty Xiaomi clipboard event");
             return Err(-1);
@@ -135,6 +142,13 @@ impl Runtime {
         ) {
             mime_code = crate::services::clipboard::topic_payload::MimeCode::OctetStream;
         }
+        if crate::host::config::clipboard_hits_exclude_keywords(
+            &self.clipboard_exclude_keywords(),
+            file_name,
+        ) {
+            tracing::debug!("剪贴板文件名命中排除关键词，跳过出站同步");
+            return Ok(());
+        }
         let mime_type = mime_code.to_mime_str();
         let accepted = self.publish_clipboard_files(vec![ClipboardFilePublication {
             path: canonical.clone(),
@@ -228,6 +242,17 @@ impl Runtime {
             });
         }
 
+        let keywords = self.clipboard_exclude_keywords();
+        let items: Vec<ClipboardFilePublication> = items
+            .into_iter()
+            .filter(|item| {
+                !crate::host::config::clipboard_hits_exclude_keywords(&keywords, &item.file_name)
+            })
+            .collect();
+        if items.is_empty() {
+            tracing::debug!("剪贴板文件全部命中排除关键词，跳过出站同步");
+            return Ok(());
+        }
         if self.publish_clipboard_files(items, None) {
             *self.last_error.lock() = None;
             self.changes.notify(crate::application_events::Domain::Device);

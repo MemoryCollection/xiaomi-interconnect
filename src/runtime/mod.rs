@@ -494,6 +494,13 @@ impl Runtime {
         self.settings.read().is_ok_and(|config| config.clipboard_sync_enabled)
     }
 
+    pub(crate) fn clipboard_exclude_keywords(&self) -> Vec<String> {
+        self.settings
+            .read()
+            .map(|config| config.clipboard_exclude_keywords.clone())
+            .unwrap_or_default()
+    }
+
     pub(crate) fn mishare_save_dir(&self) -> Option<String> {
         self.settings.read().ok()?.mishare_save_dir.clone()
     }
@@ -576,6 +583,12 @@ impl Runtime {
         if !enabled {
             self.clear_pending_screen_lock_events();
         }
+        Ok(())
+    }
+
+    pub(crate) fn set_clipboard_exclude_keywords(&self, keywords: Vec<String>) -> anyhow::Result<()> {
+        let normalized = crate::host::config::normalize_clipboard_exclude_keywords(&keywords);
+        self.update_config(|config| config.clipboard_exclude_keywords = normalized)?;
         Ok(())
     }
 

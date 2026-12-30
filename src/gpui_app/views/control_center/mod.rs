@@ -7,6 +7,7 @@ mod device_profile;
 mod lan_receiver;
 mod join_code;
 pub mod general;
+use general::parse_clipboard_keywords_input;
 pub mod interconnect;
 mod layout;
 mod logs;
@@ -52,6 +53,9 @@ pub(crate) struct ControlCenterModal {
     last_synced_device_name: String,
     device_name_input: Entity<TextInput>,
     device_name_saving: bool,
+    last_synced_clipboard_keywords: Vec<String>,
+    clipboard_keywords_input: Entity<TextInput>,
+    clipboard_keywords_saving: bool,
     pending_settings: VecDeque<SettingCommand>,
     setting_in_progress: bool,
     /// 无线网卡兼容性自检弹窗与在途任务瞬态。
@@ -195,6 +199,26 @@ impl ControlCenterModal {
             cx.notify()
         })
         .detach();
+        let initial_keywords = crate::host::config::normalize_clipboard_exclude_keywords(
+            &services.snapshot(cx).clipboard_exclude_keywords,
+        );
+        let last_synced_clipboard_keywords = initial_keywords.clone();
+        let initial_keywords = initial_keywords.join("，");
+        let clipboard_keywords_input = cx.new(|cx| {
+            let mut input = TextInput::new_localized(
+                cx,
+                || crate::i18n::tr("输入关键词，用逗号分隔", "Enter keywords separated by commas"),
+                false,
+            )
+            .with_tab_index(5)
+            .with_horizontal_scroll();
+            input.set_text(initial_keywords, cx);
+            input
+        });
+        cx.subscribe(&clipboard_keywords_input, |_, _, _: &TextInputEvent, cx| {
+            cx.notify()
+        })
+        .detach();
         cx.subscribe(&services.runtime, |this, _, domain, cx| {
             if !matches!(
                 domain,
@@ -219,6 +243,19 @@ impl ControlCenterModal {
                 this.device_name_input
                     .update(cx, |input, cx| input.set_text_silent(snapshot_name, cx));
             }
+            let snapshot_keywords = crate::host::config::normalize_clipboard_exclude_keywords(
+                &this.snapshot(cx).clipboard_exclude_keywords,
+            );
+            if snapshot_keywords != this.last_synced_clipboard_keywords
+                && parse_clipboard_keywords_input(
+                    &this.clipboard_keywords_input.read(cx).text(),
+                ) == this.last_synced_clipboard_keywords
+            {
+                this.last_synced_clipboard_keywords = snapshot_keywords.clone();
+                this.clipboard_keywords_input.update(cx, |input, cx| {
+                    input.set_text_silent(snapshot_keywords.join("，"), cx)
+                });
+            }
             cx.notify();
         })
         .detach();
@@ -237,6 +274,9 @@ impl ControlCenterModal {
             last_synced_device_name,
             device_name_input,
             device_name_saving: false,
+            last_synced_clipboard_keywords,
+            clipboard_keywords_input,
+            clipboard_keywords_saving: false,
             pending_settings: VecDeque::new(),
             setting_in_progress: false,
             wifi_self_test: wifi_self_test::WifiSelfTestPanel::new(cx),
